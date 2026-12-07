@@ -337,11 +337,16 @@ namespace AUIT.AdaptationObjectives.Objectives
             }
         }
 
-        private new void OnEnable()
+        protected override void OnEnable()
         {
             base.OnEnable();
 
-            userContextSource = GetUserCameraContextSource();
+            // Keep a source assigned in the inspector; only search the scene when none is set
+            if (userContextSource == null)
+                userContextSource = GetUserCameraContextSource();
+            if (userContextSource == null)
+                Debug.LogError($"{nameof(AvoidInterElementOcclusionObjective)} on {name}: no user camera context " +
+                               "source is assigned and no \"User Camera\" object with a ContextSource<Camera> exists.");
         }
 
         public override float[] GetParameters()
