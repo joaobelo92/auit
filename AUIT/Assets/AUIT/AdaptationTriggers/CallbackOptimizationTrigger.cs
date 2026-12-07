@@ -13,6 +13,8 @@ namespace AUIT.AdaptationTriggers
                 return;
 
             OptimizationResponse response = await Auit.OptimizeLayout();
+            if (response == null)
+                return;
 
             Auit.Adapt(response.solutions);
         }
