@@ -32,7 +32,7 @@ namespace AUIT.PropertyTransitions
         private Quaternion _startRotation;
         private Quaternion _targetRotation;
 
-        private bool _adapting;
+        private Coroutine _animation;
 
         /// <summary>
         /// Begins the rotation transition toward the target layout's rotation.
@@ -40,15 +40,21 @@ namespace AUIT.PropertyTransitions
         /// <param name="layout">The layout containing the target rotation in world space.</param>
         public override void Adapt(Layout layout)
         {
-            if (_adapting) return;
-
             _startRotation = transform.localRotation;
             _targetRotation = transform.parent
                 ? Quaternion.Inverse(transform.parent.rotation) * layout.Rotation
                 : layout.Rotation;
 
-            _adapting = true;
-            StartCoroutine(AnimateRotation());
+            // A new layout retargets a running transition from the current rotation
+            if (_animation != null)
+                StopCoroutine(_animation);
+            _animation = StartCoroutine(AnimateRotation());
+        }
+
+        private void OnDisable()
+        {
+            // Unity stops coroutines of disabled objects
+            _animation = null;
         }
 
         /// <summary>
@@ -70,7 +76,7 @@ namespace AUIT.PropertyTransitions
             }
 
             transform.localRotation = _targetRotation;
-            _adapting = false;
+            _animation = null;
         }
     }
 }
