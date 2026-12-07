@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Threading;
 using AUIT.AdaptationObjectives.Definitions;
 using AUIT.Extras;
 using Cysharp.Threading.Tasks;
@@ -14,30 +15,57 @@ namespace AUIT.AdaptationTriggers
         [Tooltip("Interval in seconds between each optimization")]
         private float interval = 5f;
 
-        async void Start()
-        {
-            // wait till AdaptationManager is initialized
-            while (Auit.initialized != true)
-            {
-                // wait for 100ms
-                await UniTask.Delay(100);
-            }
+        private bool _optimizing;
 
-            ApplyStrategy();
+        private async UniTaskVoid Start()
+        {
+            CancellationToken token = this.GetCancellationTokenOnDestroy();
+            try
+            {
+                // wait till AdaptationManager is initialized
+                await UniTask.WaitUntil(() => Auit.initialized, cancellationToken: token);
+
+                while (true)
+                {
+                    // A disabled trigger pauses instead of stopping for good
+                    if (enabled)
+                        await OptimizeAndAdapt();
+                    await UniTask.Delay(TimeSpan.FromSeconds(interval), cancellationToken: token);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                // The trigger was destroyed
+            }
         }
 
-        public override async void ApplyStrategy()
+        public override void ApplyStrategy()
         {
             if (enabled == false)
                 return;
 
-            Debug.Log("Interval Optimization Running...");
-            
-            OptimizationResponse response = await Auit.OptimizeLayout();
-            
-            Auit.Adapt(response.solutions);
-            await UniTask.Delay(TimeSpan.FromSeconds(interval));
-            ApplyStrategy();
+            OptimizeAndAdapt().Forget();
+        }
+
+        private async UniTask OptimizeAndAdapt()
+        {
+            // Skip if the previous optimization is still running
+            if (_optimizing)
+                return;
+
+            _optimizing = true;
+            try
+            {
+                Debug.Log("Interval Optimization Running...");
+
+                OptimizationResponse response = await Auit.OptimizeLayout();
+                if (response != null && this != null)
+                    Auit.Adapt(response.solutions);
+            }
+            finally
+            {
+                _optimizing = false;
+            }
         }
     }
 }

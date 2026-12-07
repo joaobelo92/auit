@@ -32,12 +32,13 @@ namespace AUIT.AdaptationTriggers
                 return;
             
             OptimizationResponse response = await Auit.OptimizeLayout();
-            
+            if (response == null)
+                return;
+
             if (debugCost)
                 DebugCost(response.suggested.elements.First());
-            
-            if (response != null)
-                Auit.Adapt(response.solutions);
+
+            Auit.Adapt(response.solutions);
         }
 
         private void Update()

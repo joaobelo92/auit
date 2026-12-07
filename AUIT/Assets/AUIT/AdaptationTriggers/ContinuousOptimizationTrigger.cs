@@ -28,6 +28,8 @@ namespace AUIT.AdaptationTriggers
 
         private float _previousCost;
 
+        private bool _optimizing;
+
         public List<ObjectiveType> evaluationObjectives;
 
         protected void Start()
@@ -43,9 +45,12 @@ namespace AUIT.AdaptationTriggers
                 var token = this.GetCancellationTokenOnDestroy();
                 await UniTask.Delay(TimeSpan.FromSeconds(0.5), DelayType.Realtime, PlayerLoopTiming.Update, token);
 
-                while (enabled)
+                while (true)
                 {
-                    ApplyStrategy();
+                    // A disabled trigger pauses instead of stopping for good.
+                    // Awaiting the optimization prevents overlapping solver runs.
+                    if (enabled)
+                        await OptimizeIfNeeded();
 
                     await UniTask.Delay(TimeSpan.FromSeconds(checkInterval), DelayType.Realtime, PlayerLoopTiming.Update, token);
                 }
@@ -62,15 +67,32 @@ namespace AUIT.AdaptationTriggers
             return enabled && _previousCost > optimizationThreshold;
         }
 
-        public override async void ApplyStrategy()
+        public override void ApplyStrategy()
         {
-            if (!Auit.isActiveAndEnabled)
+            OptimizeIfNeeded().Forget();
+        }
+
+        private async UniTask OptimizeIfNeeded()
+        {
+            if (_optimizing || !Auit.isActiveAndEnabled)
                 return;
 
             if (!ShouldApplyAdaptation())
                 return;
 
-            var response = await Auit.OptimizeLayout();
+            _optimizing = true;
+            OptimizationResponse response;
+            try
+            {
+                response = await Auit.OptimizeLayout();
+            }
+            finally
+            {
+                _optimizing = false;
+            }
+
+            if (response?.costs == null || response.costs.Length == 0 || this == null)
+                return;
 
             if (evaluationObjectives != null && evaluationObjectives.Count > 0)
             {
