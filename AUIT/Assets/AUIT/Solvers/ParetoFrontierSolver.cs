@@ -51,9 +51,10 @@ namespace AUIT.Solvers
                 nObjectives = nObjectives
             };
             
+            // Written by the client thread, read on the main thread
+            string result = null;
             var clientThread = new Thread(Client);
             clientThread.Start();
-            string result = "";
             
             void Client()
             {
@@ -63,7 +64,7 @@ namespace AUIT.Solvers
                     clientRuntime.Run(ClientAsync()); 
                 
                     async Task ClientAsync() {
-                        var requestSocket = new RequestSocket();
+                        using var requestSocket = new RequestSocket();
                         requestSocket.Connect("tcp://localhost:5555");
 
                         try
@@ -76,18 +77,26 @@ namespace AUIT.Solvers
                                 });
                             requestSocket.SendFrame(payload);
                             Debug.Log("request sent: " + payload);
-                            (result, _) = await requestSocket.ReceiveFrameStringAsync();
-                            requestSocket.Close();
+                            (string response, _) = await requestSocket.ReceiveFrameStringAsync();
+                            Volatile.Write(ref result, response);
                         }
                         catch (Exception e)
                         {
-                            Debug.LogError("Error during JSON deserialization: " + e.Message);
+                            // Without a result the main thread would wait forever
+                            Debug.LogException(e);
+                            Volatile.Write(ref result, "x" + JsonConvert.SerializeObject(new { error = e.Message }));
                         }
                     }
                 }
             }
             
-            await UniTask.WaitUntil(() => result != "");
+            await UniTask.WaitUntil(() => Volatile.Read(ref result) != null);
+
+            if (string.IsNullOrEmpty(result) || result[0] != 'o')
+            {
+                Debug.LogError($"Python solver returned no optimization response: {result}");
+                return (null, null, null);
+            }
             
             Debug.Log("O resp " + result.Substring(1));
             OptimizationResponse optimizationResponse = JsonConvert.DeserializeObject<OptimizationResponse>(result.Substring(1), new JsonSerializerSettings

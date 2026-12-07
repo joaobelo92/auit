@@ -2,7 +2,7 @@
 
 import zmq
 import sys
-import json
+import traceback
 from networking.messages import (
     HelloResponse,
     ErrorResponse,
@@ -52,18 +52,27 @@ def run_server(port=5555, verbose=True):
         # Receive a request
         request = socket.recv_string()
 
-        # Print the request
-        if verbose:
-            print("Received a request:")
-            print("request_type:", request[0])
-            print("request_data:", json.loads(request[1:]))
+        # A REP socket must reply to every request, and an exception must not
+        # end the loop, otherwise AUIT waits for a reply forever
+        try:
+            if not request:
+                raise ValueError("Empty request")
 
-        # Parse the request
-        request_type = request[0]
-        request_data = from_json(request_type, request[1:] if len(request) > 1 else "")
+            # Print the request
+            if verbose:
+                print("Received a request:")
+                print("request_type:", request[0])
+                print("request_data:", request[1:])
 
-        # Handle the request
-        response_type, response_data = handle_request(request_type, request_data, verbose)
+            # Parse the request
+            request_type = request[0]
+            request_data = from_json(request_type, request[1:])
+
+            # Handle the request
+            response_type, response_data = handle_request(request_type, request_data, verbose)
+        except Exception as error:
+            traceback.print_exc()
+            response_type, response_data = "x", ErrorResponse(error=f"{type(error).__name__}: {error}")
 
         # Send the response
         if response_data is not None:

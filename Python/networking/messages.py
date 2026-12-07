@@ -530,10 +530,11 @@ def from_json(message_type: str, message_data: str) -> Message:
         request_type: The type of the message.
         json_str: The JSON string representing the request data.
     """
-    data = json.loads(message_data)
     if message_type == "P":
+        data = json.loads(message_data)
         print(data)
         return data
+    # Hello messages have no payload, so the data is only parsed by the types that need it
     if message_type == "H":
         return HelloRequest()
     elif message_type == "h":

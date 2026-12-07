@@ -35,9 +35,13 @@ namespace AUIT
         public bool developmentMode = true;
         private bool _waitingForOptimization;
 
-        private bool _job;
+        // Hand-off of evaluation requests from the solver server thread to the main thread
+        private volatile bool _job;
         private UIConfiguration[] _layoutJob;
         private List<List<float>> _jobResult;
+        private Exception _jobError;
+        private readonly System.Threading.ManualResetEventSlim _jobDone = new(false);
+        private static readonly TimeSpan JobTimeout = TimeSpan.FromSeconds(60);
 
         private SelectionStrategy _selectionStrategy;
 
@@ -402,7 +406,26 @@ namespace AUIT
         private void RunJobs()
         {
             if (!_job) return;
-            _jobResult = new List<List<float>>();
+            try
+            {
+                _jobResult = ComputeJobCosts();
+                _jobError = null;
+            }
+            catch (Exception e)
+            {
+                _jobResult = null;
+                _jobError = e;
+            }
+            finally
+            {
+                _job = false;
+                _jobDone.Set();
+            }
+        }
+
+        private List<List<float>> ComputeJobCosts()
+        {
+            var jobResult = new List<List<float>>();
             foreach (var candidateLayout in _layoutJob)
             {
                 var costsForCandidateLayout = new List<float>();
@@ -421,18 +444,26 @@ namespace AUIT
                         .Select(objective =>
                             objective.CostFunction(candidateLayoutArray[i])));
                 }
-                _jobResult.Add(costsForCandidateLayout);
+                jobResult.Add(costsForCandidateLayout);
             }
-            _job = false;
+            return jobResult;
         }
 
 
         public List<List<float>> EvaluateLayouts(EvaluationRequest evaluationRequest)
         {
             _layoutJob = evaluationRequest.layouts;
+            _jobDone.Reset();
             _job = true;
 
-            while (_job) {}
+            // Block the server thread without spinning until RunJobs() has run on the main thread
+            if (!_jobDone.Wait(JobTimeout))
+            {
+                _job = false;
+                throw new TimeoutException($"Layout evaluation did not run within {JobTimeout.TotalSeconds} s.");
+            }
+            if (_jobError != null)
+                throw new InvalidOperationException("Layout evaluation failed.", _jobError);
 
             return _jobResult;
         }
