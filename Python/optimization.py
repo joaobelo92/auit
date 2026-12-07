@@ -132,9 +132,11 @@ class LayoutProblem(Problem):
                 # Set the constraint violations
                 out["G"] = violations
 
-        # If response type is unknown, print a message
+        # Any other response leaves out["F"] unset, so fail with the reason
+        elif response_type == "x":
+            raise RuntimeError("AUIT failed to evaluate the layouts: %s" % response_data.error)
         else:
-            print("Received an unknown response type: %s" % response_type)
+            raise RuntimeError("Received an unknown response type: %s" % response_type)
 
     def _x_to_layout(self, x):
         """Convert the decision variables to a layout."""

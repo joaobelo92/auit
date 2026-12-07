@@ -39,15 +39,26 @@ namespace AUIT.Extras
             return _instance ??= new PythonServer();
         }
 
+        private static readonly JsonSerializerSettings SerializerSettings = new()
+        {
+            ReferenceLoopHandling = ReferenceLoopHandling.Ignore
+        };
+
         public void BindSolver(IAsyncSolver solver)
         {
-            _solvers.Add(solver);
+            lock (_solvers)
+                _solvers.Add(solver);
         }
 
         public void UnbindSolver(IAsyncSolver solver)
         {
-            _solvers.Remove(solver);
-            if (_solvers.Count == 0)
+            int remaining;
+            lock (_solvers)
+            {
+                _solvers.Remove(solver);
+                remaining = _solvers.Count;
+            }
+            if (remaining == 0)
             {
                 _serverRuntime.Dispose();
                 NetMQConfig.Cleanup(false);
@@ -74,50 +85,55 @@ namespace AUIT.Extras
                 {
                     string message;
                     (message, _) = await server.ReceiveFrameStringAsync();
-                    // Debug.Log($"Received a request at endpoint: {message[0]}");
-                        
-                    switch (message[0])
+
+                    // A REP socket must answer every request before it can receive the next one,
+                    // so failures are reported to the Python solver as an error response
+                    string reply;
+                    try
                     {
-                        case 'E':
-                            string payload = message.Substring(1);
-                            // Debug.Log("computing costs: " + payload);
-                            try
-                            {
-                                EvaluationRequest evaluationRequest = JsonConvert.DeserializeObject<EvaluationRequest>(payload, new JsonSerializerSettings
-                                {
-                                    ReferenceLoopHandling = ReferenceLoopHandling.Ignore
-                                });
-                            
-                                string managerId = evaluationRequest.manager_id;
-                                AUIT manager = _solvers.First(s => 
-                                        s.Auit.Id == managerId
-                                    ).Auit;
-                                var evaluationResponse = new EvaluationResponse
-                                {
-                                    costs = manager.EvaluateLayouts(evaluationRequest)
-                                };
-                                string response = JsonConvert.SerializeObject(
-                                    evaluationResponse,
-                                    new JsonSerializerSettings
-                                    {
-                                        ReferenceLoopHandling =
-                                            ReferenceLoopHandling.Ignore
-                                    });
-                                // Debug.Log("Sending evaluation response: " + response);
-                                server.SendFrame("e" + response);
-                            }
-                            catch (Exception e)
-                            {
-                                Debug.Log(e);
-                            }
-                            break;
-                        default:
-                            Debug.Log("Unknown request");
-                            server.SendFrame("Unknown request");
-                            break;
+                        reply = HandleRequest(message);
                     }
+                    catch (Exception e)
+                    {
+                        Debug.LogException(e);
+                        reply = ErrorReply(e.Message);
+                    }
+                    server.SendFrame(reply);
                 }
             }
+        }
+
+        private string HandleRequest(string message)
+        {
+            if (string.IsNullOrEmpty(message))
+                return ErrorReply("Empty request");
+
+            switch (message[0])
+            {
+                case 'E':
+                    EvaluationRequest evaluationRequest =
+                        JsonConvert.DeserializeObject<EvaluationRequest>(message.Substring(1), SerializerSettings);
+                    string managerId = evaluationRequest.manager_id;
+                    AUIT manager;
+                    lock (_solvers)
+                        manager = _solvers.FirstOrDefault(s => s.Auit != null && s.Auit.Id == managerId)?.Auit;
+                    if (manager == null)
+                        return ErrorReply($"No solver is bound for manager {managerId}");
+
+                    var evaluationResponse = new EvaluationResponse
+                    {
+                        costs = manager.EvaluateLayouts(evaluationRequest)
+                    };
+                    return "e" + JsonConvert.SerializeObject(evaluationResponse, SerializerSettings);
+                default:
+                    return ErrorReply($"Unknown request type '{message[0]}'");
+            }
+        }
+
+        // Matches networking.messages.ErrorResponse ("x") of the Python solver
+        private static string ErrorReply(string error)
+        {
+            return "x" + JsonConvert.SerializeObject(new { error });
         }
     }
     
