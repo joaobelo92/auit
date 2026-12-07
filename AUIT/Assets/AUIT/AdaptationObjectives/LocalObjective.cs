@@ -16,6 +16,11 @@ namespace AUIT.AdaptationObjectives
         LookTowards,
         PreferPreviousPositions,
         NotSpecified,
+        // Appended after NotSpecified so serialized values of existing members do not change
+        AnchorToTarget,
+        AvoidPhysicalOcclusion,
+        TargetAngle,
+        Semantic,
     }
 
     // Local Objectives have to derive from MonoBehaviour, so I'm unsure an interface for Global and Local is possible.

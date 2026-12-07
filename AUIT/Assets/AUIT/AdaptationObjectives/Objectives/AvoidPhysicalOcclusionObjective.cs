@@ -17,7 +17,7 @@ namespace AUIT.AdaptationObjectives
         [SerializeField]
         private LayerMask physicalLayerMask;
 
-        public override ObjectiveType ObjectiveType => throw new System.NotImplementedException();
+        public override ObjectiveType ObjectiveType => ObjectiveType.AvoidPhysicalOcclusion;
 
         private Vector3[] GetCheckPoints(Layout layout)
         {
