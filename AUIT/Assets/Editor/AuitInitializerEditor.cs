@@ -72,7 +72,7 @@ public class AuitInitializerEditor : EditorWindow
     private void OnGameObjectSelected(ChangeEvent<Object> evt)
     {
         GameObject go = evt.newValue as GameObject;
-        if (_selectedGameObjects.Any(m => m.gameObject == go))
+        if (go == null || _selectedGameObjects.Any(m => m.gameObject == go))
         {
             return;
         }
@@ -82,7 +82,8 @@ public class AuitInitializerEditor : EditorWindow
         var label = new Toggle(go.name)
         {
             value = true,
-            tooltip = go.GetInstanceID().ToString(),
+            // Reference the object directly; Object.GetInstanceID() is a compile error from Unity 6.6
+            userData = go,
             style =
             {
                 marginLeft = 10f,
@@ -96,10 +97,8 @@ public class AuitInitializerEditor : EditorWindow
 
     private void OnObjectToggled(ChangeEvent<bool> evt)
     {
-        // Crappy hack, but I did not manage to have bindings working
-        int id = Convert.ToInt32(((Toggle)evt.target).tooltip);
-        Debug.Log(id);
-        int idx = _selectedGameObjects.FindIndex(m => m.gameObject.GetInstanceID() == id);
+        GameObject go = (GameObject)((Toggle)evt.target).userData;
+        int idx = _selectedGameObjects.FindIndex(m => m.gameObject == go);
         _selectedGameObjects[idx].selected = !_selectedGameObjects[idx].selected;
     }
 }
