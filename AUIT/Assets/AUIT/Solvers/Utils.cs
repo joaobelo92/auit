@@ -2,7 +2,6 @@
 using System.Linq;
 using AUIT.AdaptationObjectives;
 using AUIT.AdaptationObjectives.Definitions;
-using NUnit.Framework;
 
 namespace AUIT.Solvers
 {
