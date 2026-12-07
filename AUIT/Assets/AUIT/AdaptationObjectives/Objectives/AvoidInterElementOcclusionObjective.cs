@@ -13,8 +13,8 @@ namespace AUIT.AdaptationObjectives.Objectives
         [SerializeField]
         private ContextSource<Camera> userContextSource;
 
-        private List<(Vector3, Vector3)> _bounds = new List<(Vector3, Vector3)>();
-        private bool _boundsInitialized = false;
+        // Local mesh bounds per layout id; null if the element has no usable mesh
+        private readonly Dictionary<string, (Vector3, Vector3)?> _boundsById = new();
         private List<int> elementsColliding = new List<int>();
 
         private bool GetMeshBounds(GameObject go, out Vector3 boundsMin, out Vector3 boundsMax)
@@ -22,51 +22,37 @@ namespace AUIT.AdaptationObjectives.Objectives
             boundsMin = Vector3.zero;
             boundsMax = Vector3.zero;
 
+            // sharedMesh does not instantiate a mesh copy (MeshFilter.mesh returns a new empty mesh when none is
+            // assigned), and Mesh.bounds also works for meshes without Read/Write access in player builds
             MeshFilter meshFilter = go.GetComponent<MeshFilter>();
-            if (meshFilter == null || !meshFilter.mesh)
+            Mesh mesh = meshFilter != null ? meshFilter.sharedMesh : null;
+            if (mesh == null || mesh.vertexCount == 0)
             {
-                Debug.LogError($"Mesh or MeshFilter is missing in {go.name}" +
+                Debug.LogError($"Mesh or MeshFilter is missing in {go.name}. " +
                                $"This is required for the AvoidInterElementOcclusionObjective component.");
                 return false;
             }
 
-            Mesh mesh = meshFilter.mesh;
-            Vector3[] vertices = mesh.vertices;
-
-            float minX = vertices[0].x, minY = vertices[0].y, minZ = vertices[0].z;
-            float maxX = vertices[0].x, maxY = vertices[0].y, maxZ = vertices[0].z;
-            for (int i = 1; i < vertices.Length; i++)
-            {
-                Vector3 v = vertices[i];
-
-                if (v.x < minX) minX = v.x;
-                if (v.y < minY) minY = v.y;
-                if (v.z < minZ) minZ = v.z;
-
-                if (v.x > maxX) maxX = v.x;
-                if (v.y > maxY) maxY = v.y;
-                if (v.z > maxZ) maxZ = v.z;
-            }
-
-            boundsMin = new Vector3(minX, minY, minZ);
-            boundsMax = new Vector3(maxX, maxY, maxZ);
-
-
+            boundsMin = mesh.bounds.min;
+            boundsMax = mesh.bounds.max;
             return true;
         }
-        
-        private void InitializeMeshBounds(Layout[] layouts)
+
+        private (Vector3, Vector3)? GetBounds(Layout layout)
         {
-            foreach (var layout in layouts)
-            {
-                GameObject go = auit.gameObjectsToOptimize
-                    .First(l => layout.Id == l.GetComponent<LocalObjectiveHandler>().Id);
-            
-                if (GetMeshBounds(go, out Vector3 boundsMin, out Vector3 boundsMax))
-                {
-                    _bounds.Add((boundsMin, boundsMax));
-                }
-            }
+            if (layout.Id != null && _boundsById.TryGetValue(layout.Id, out (Vector3, Vector3)? cached))
+                return cached;
+
+            (Vector3, Vector3)? bounds = null;
+            GameObject go = auit.gameObjectsToOptimize.FirstOrDefault(g =>
+                g != null && g.TryGetComponent(out LocalObjectiveHandler handler) && handler.Id == layout.Id);
+            if (go != null && GetMeshBounds(go, out Vector3 boundsMin, out Vector3 boundsMax))
+                bounds = (boundsMin, boundsMax);
+
+            // Cache failures too, so a missing mesh is reported once and not on every solver iteration
+            if (layout.Id != null)
+                _boundsById[layout.Id] = bounds;
+            return bounds;
         }
 
         private bool CalcPolygonScreenSpace(Layout layout, (Vector3, Vector3) bounds, out List<Vector2> pointsScreenSpace)
@@ -109,21 +95,50 @@ namespace AUIT.AdaptationObjectives.Objectives
             return false;
         }
 
-        private List<List<Vector2>> CalcPolygonsScreenSpace(Layout[] optimizationTarget) 
+        /// <summary>
+        /// Screen-space hulls of the elements that have a mesh and are in front of the camera, each paired with the
+        /// index of its element in <paramref name="optimizationTarget"/>. Skipped elements leave gaps in the indices.
+        /// </summary>
+        private List<(int elementIndex, List<Vector2> polygon)> CalcPolygonsScreenSpace(Layout[] optimizationTarget)
         {
-            List<List<Vector2>> polygonsScreenSpace = new();
+            List<(int, List<Vector2>)> polygonsScreenSpace = new();
 
             for (int i = 0; i < optimizationTarget.Length; i++)
             {
                 Layout layout = optimizationTarget[i];
-                (Vector3, Vector3) bounds = _bounds[i];
-                if (CalcPolygonScreenSpace(layout, bounds, out List<Vector2> pointsScreenSpace))
+                (Vector3, Vector3)? bounds = GetBounds(layout);
+                if (bounds.HasValue && CalcPolygonScreenSpace(layout, bounds.Value, out List<Vector2> pointsScreenSpace))
                 {
-                    polygonsScreenSpace.Add(pointsScreenSpace);
+                    polygonsScreenSpace.Add((i, pointsScreenSpace));
                 }
             }
 
             return polygonsScreenSpace;
+        }
+
+        /// <summary>
+        /// Returns the element indices of every overlapping pair (both indices per pair) and the number of pairs.
+        /// </summary>
+        private List<int> FindCollidingElements(Layout[] optimizationTargets, out int overlaps)
+        {
+            List<int> colliding = new List<int>();
+            overlaps = 0;
+
+            var polygonsScreenSpace = CalcPolygonsScreenSpace(optimizationTargets);
+            for (int i = 0; i < polygonsScreenSpace.Count; i++)
+            {
+                for (int j = i + 1; j < polygonsScreenSpace.Count; j++)
+                {
+                    if (PolygonsOverlap(polygonsScreenSpace[i].polygon, polygonsScreenSpace[j].polygon))
+                    {
+                        colliding.Add(polygonsScreenSpace[i].elementIndex);
+                        colliding.Add(polygonsScreenSpace[j].elementIndex);
+                        overlaps += 1;
+                    }
+                }
+            }
+
+            return colliding;
         }
 
         // public float CostFunction(Layout optimizationTarget, Layout[] optimizationTargets, Layout initialLayout = null)
@@ -170,45 +185,28 @@ namespace AUIT.AdaptationObjectives.Objectives
 
         public override float CostFunction(Layout[] optimizationTargets, Layout initialLayout = null)
         {
-            float cost = 0f;
-            elementsColliding = new List<int>();
-
             // Occlusion requires two elements, cost = 0 if only one element
             if (optimizationTargets.Length < 2)
             {
-                return cost;
+                elementsColliding = new List<int>();
+                return 0f;
             }
 
-            if (!_boundsInitialized)
-            {
-                InitializeMeshBounds(optimizationTargets);
-                _boundsInitialized = true;
-            }
+            elementsColliding = FindCollidingElements(optimizationTargets, out int overlaps);
 
-            List<List<Vector2>> polygonsScreenSpace = CalcPolygonsScreenSpace(optimizationTargets);
-
-            for (int i = 0; i < polygonsScreenSpace.Count; i++)
-            {
-                for (int j = i + 1; j < polygonsScreenSpace.Count; j++)
-                {
-                    // Debug.Log($"checking {i} {j} {PolygonsOverlap(polygonsScreenSpace[i], polygonsScreenSpace[j])}");
-                    if (PolygonsOverlap(polygonsScreenSpace[i], polygonsScreenSpace[j]))
-                    {
-                        elementsColliding.Add(i);
-                        elementsColliding.Add(j);
-                        cost += 1;
-                    }
-                }
-            }
-
-            float combinations = auit.gameObjectsToOptimize.Count * (auit.gameObjectsToOptimize.Count - 1) / 2;
-            
-            return cost / combinations;
+            // Normalise by the pairs among the evaluated layouts; elements without an objective handler have no layout
+            float combinations = optimizationTargets.Length * (optimizationTargets.Length - 1) / 2f;
+            return overlaps / combinations;
         }
 
         public override List<Layout> OptimizationRule(List<Layout> optimizationTarget, Layout initialLayout = null)
         {
-            if (elementsColliding == null || elementsColliding.Count == 0)
+            // Recompute the collisions of the given layouts: the last CostFunction call may have evaluated a
+            // different candidate, e.g. one the solver rejected
+            elementsColliding = optimizationTarget.Count < 2
+                ? new List<int>()
+                : FindCollidingElements(optimizationTarget.ToArray(), out _);
+            if (elementsColliding.Count == 0)
                 return optimizationTarget;
             
             if (Random.value < 0.7f)
