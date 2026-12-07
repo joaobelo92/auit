@@ -104,7 +104,7 @@ namespace AUIT.AdaptationObjectives.Definitions
 
         public Layout Clone()
         {
-            return new Layout(_id, _position, _rotation, _scale);
+            return new Layout(_id, _position, _rotation, _scale, _coordinateSystem);
         }
 
         public override string ToString()
