@@ -40,7 +40,7 @@ namespace AUIT.AdaptationObjectives
         [SerializeField]
         private List<GameObjectAssociation> associations = new List<GameObjectAssociation>();
 
-        public override ObjectiveType ObjectiveType => throw new NotImplementedException();
+        public override ObjectiveType ObjectiveType => ObjectiveType.Semantic;
 
         public void Reset()
         {

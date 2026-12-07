@@ -283,7 +283,8 @@ namespace AUIT
             }
             
             float cost = 0;
-            string costsLog = "";
+            // Only build the breakdown when it is logged; ComputeCost runs on every trigger check
+            System.Text.StringBuilder costsLog = verbose ? new System.Text.StringBuilder() : null;
 
             for (int i = 0; i < layouts.Count; i++)
             {
@@ -292,7 +293,7 @@ namespace AUIT
                     if (!objectives[i][j].isActiveAndEnabled) continue;
                     float objectiveCost = objectives[i][j].Weight * objectives[i][j].CostFunction(layouts[i]);
                     cost += objectiveCost;
-                    costsLog += $"Objective {objectives[i][j].ObjectiveType} Cost: {objectiveCost}\n";
+                    costsLog?.Append($"Objective {objectives[i][j].ObjectiveType} Cost: {objectiveCost}\n");
                 }
             }
 
