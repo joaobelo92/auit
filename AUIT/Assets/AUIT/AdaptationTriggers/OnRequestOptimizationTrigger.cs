@@ -7,6 +7,7 @@ using AUIT.Solvers;
 using Numpy;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.InputSystem;
 
 namespace AUIT.AdaptationTriggers
 {
@@ -16,6 +17,37 @@ namespace AUIT.AdaptationTriggers
         // public OnUserOptimize onUserOptimize;
 
         public bool debugCost;
+
+        [SerializeField]
+        [Tooltip("Requests an optimization when performed. Defaults to the keys of the former " +
+                 "'Optimization Request' Input Manager axis (R, Tab).")]
+        private InputAction requestOptimizationAction = CreateRequestOptimizationAction();
+
+        private static InputAction CreateRequestOptimizationAction()
+        {
+            var action = new InputAction("Optimization Request", InputActionType.Button, "<Keyboard>/r");
+            action.AddBinding("<Keyboard>/tab");
+            return action;
+        }
+
+        protected override void OnEnable()
+        {
+            base.OnEnable();
+            requestOptimizationAction.performed += OnRequestOptimization;
+            requestOptimizationAction.Enable();
+        }
+
+        protected override void OnDisable()
+        {
+            requestOptimizationAction.performed -= OnRequestOptimization;
+            requestOptimizationAction.Disable();
+            base.OnDisable();
+        }
+
+        private void OnRequestOptimization(InputAction.CallbackContext context)
+        {
+            ApplyStrategy();
+        }
         
         /*public async void UserApplyStrategy()
         {
@@ -40,13 +72,6 @@ namespace AUIT.AdaptationTriggers
                 Auit.Adapt(response.solutions);
         }
 
-        private void Update()
-        {
-            if (Input.GetButtonDown("Optimization Request"))
-            {
-                ApplyStrategy();
-            }
-        }
         
         public void DebugCost(Layout layout)
         {

@@ -1,6 +1,8 @@
 using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.Controls;
 
 public class CameraController : MonoBehaviour
 {   
@@ -12,12 +14,28 @@ public class CameraController : MonoBehaviour
 
     private bool isRotating = false;
 
+    // Input Manager scaled mouse deltas and scroll by a sensitivity of 0.1
+    private const float MouseAxisScale = 0.1f;
+
+    private static float Axis(KeyControl negative, KeyControl positive, KeyControl altNegative = null, KeyControl altPositive = null)
+    {
+        float value = 0f;
+        if (negative.isPressed || (altNegative != null && altNegative.isPressed)) value -= 1f;
+        if (positive.isPressed || (altPositive != null && altPositive.isPressed)) value += 1f;
+        return value;
+    }
+
     private void Update()
     {
-        // Keyboard movement
-        float horizontalInput = Input.GetAxis("Horizontal");
-        float verticalInput = Input.GetAxis("Vertical");
-        float upDownInput = Input.GetAxis("UpDown");
+        Keyboard keyboard = Keyboard.current;
+        Mouse mouse = Mouse.current;
+        if (keyboard == null || mouse == null)
+            return;
+
+        // Keyboard movement, same keys as the former Horizontal, Vertical and UpDown Input Manager axes
+        float horizontalInput = Axis(keyboard.leftArrowKey, keyboard.rightArrowKey, keyboard.aKey, keyboard.dKey);
+        float verticalInput = Axis(keyboard.downArrowKey, keyboard.upArrowKey, keyboard.sKey, keyboard.wKey);
+        float upDownInput = Axis(keyboard.leftShiftKey, keyboard.spaceKey);
 
         // Calculate the desired movement direction based on camera rotation
         transform.Translate(
@@ -31,11 +49,11 @@ public class CameraController : MonoBehaviour
         );
 
         // Check for mouse rotation button
-        if (Input.GetMouseButtonDown(1))
+        if (mouse.rightButton.wasPressedThisFrame)
         {
             isRotating = true;
         }
-        else if (Input.GetMouseButtonUp(1))
+        else if (mouse.rightButton.wasReleasedThisFrame)
         {
             isRotating = false;
         }
@@ -43,8 +61,9 @@ public class CameraController : MonoBehaviour
         // Mouse rotation
         if (isRotating)
         {
-            float mouseX = Input.GetAxis("Mouse X") * mouseSensitivity;
-            float mouseY = Input.GetAxis("Mouse Y") * mouseSensitivity;
+            Vector2 mouseDelta = mouse.delta.ReadValue() * MouseAxisScale;
+            float mouseX = mouseDelta.x * mouseSensitivity;
+            float mouseY = mouseDelta.y * mouseSensitivity;
 
             Vector3 rotation = new Vector3(-mouseY, mouseX, 0.0f);
             transform.eulerAngles += rotation;
@@ -52,7 +71,7 @@ public class CameraController : MonoBehaviour
         }
 
         // Zooming
-        float scrollWheelInput = Input.GetAxis("Mouse ScrollWheel");
+        float scrollWheelInput = mouse.scroll.ReadValue().y * MouseAxisScale;
         Vector3 zoom = transform.forward * scrollWheelInput * zoomSpeed;
         if (Vector3.Distance(transform.position, transform.position + zoom) >= minZoomDistance &&
             Vector3.Distance(transform.position, transform.position + zoom) <= maxZoomDistance)
