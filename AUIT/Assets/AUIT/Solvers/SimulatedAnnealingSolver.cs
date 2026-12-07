@@ -48,6 +48,31 @@ namespace AUIT.Solvers
             return constrainedPosition;
         }
 
+        private static List<float> ElementCosts(Layout layout, List<LocalObjective> objectives)
+        {
+            List<float> costs = new List<float>(objectives.Count);
+            foreach (LocalObjective objective in objectives)
+                costs.Add(objective.Weight * objective.CostFunction(layout));
+            return costs;
+        }
+
+        private static List<float> MultiElementCosts(List<Layout> layouts, List<MultiElementObjective> objectives)
+        {
+            Layout[] layoutArray = layouts.ToArray();
+            List<float> costs = new List<float>(objectives.Count);
+            foreach (MultiElementObjective objective in objectives)
+                costs.Add(objective.Weight * objective.CostFunction(layoutArray));
+            return costs;
+        }
+
+        private static float TotalCost(List<List<float>> elementCosts, List<float> multiElementCosts)
+        {
+            float total = multiElementCosts.Sum();
+            foreach (List<float> costs in elementCosts)
+                total += costs.Sum();
+            return total;
+        }
+
         public override async UniTask<(OptimizationResponse, NDarray, NDarray)> OptimizeCoroutine(
             List<Layout> initialLayouts, 
             List<List<LocalObjective>> objectives,
@@ -55,143 +80,112 @@ namespace AUIT.Solvers
             bool saveCosts=false
             )
         {
-            float cost = float.PositiveInfinity;
-            List<Layout> bestLayout = initialLayouts.Select(item => item.Clone()).ToList();
+            // State of the annealing chain
+            List<Layout> currentLayout = initialLayouts.Select(item => item.Clone()).ToList();
+            List<List<float>> currentCosts = currentLayout
+                .Select((layout, i) => ElementCosts(layout, objectives[i])).ToList();
+            List<float> currentMultiCosts = MultiElementCosts(currentLayout, multiElementObjectives);
+            float currentCost = TotalCost(currentCosts, currentMultiCosts);
 
-            List<List<float>> objectiveCosts = new List<List<float>>();
-            List<float> totalObjectiveCosts = new List<float>();
-            List<float> multiObjectiveCosts = new List<float>();
-            for (int i = 0; i < bestLayout.Count; i++)
-            {
-                List<float> costs = new List<float>();
-                float totalCost = 0;
-                for (int j = 0; j < objectives[i].Count; j++)
-                {
-                    float objectiveCost = objectives[i][j].Weight * objectives[i][j].CostFunction(bestLayout[i]);
-                    totalCost += objectiveCost;
-                    costs.Add(objectiveCost);
-                }
-                objectiveCosts.Add(costs);
-                totalObjectiveCosts.Add(totalCost);
-                
-                for (int j = 0; j < multiElementObjectives.Count; j++)
-                {
-                    // Yi Fei: Updating to include conderation of weight
-                    float objectiveCost = multiElementObjectives[j].Weight * multiElementObjectives[j].CostFunction(bestLayout.ToArray());
-                    multiObjectiveCosts.Add(objectiveCost);
-                }
-            }
+            // Best state visited so far, which is the solver result
+            List<Layout> bestLayout = currentLayout;
+            float bestCost = currentCost;
 
-            for (int i = 0; i < iterations; i++)
+            int yieldInterval = Mathf.Max(1, iterationsPerFrame);
+
+            for (int i = 0; i < iterations && bestCost > earlyStopping; i++)
             {
                 float temperature = Mathf.Max(minimumTemperature, initialTemperature * Mathf.Pow(annealingSchedule, i));
-                List<Layout> currentLayout = bestLayout.Select(item => item.Clone()).ToList();
 
-                // get highest objective and use its optimization rule
-                // A lot of possible optimizations here (e.g. iterating multiple times through costs)... for now this will do.
-
+                // Apply the rule of the highest-cost objective of the current state
                 int maxCostElementIndex = -1;
-                int maxCostObjectiveIndex = -1;
-                int maxMultiObjectiveIndex = -1;
                 float maxCostElement = 0f;
-                float maxCostObjective = 0f;
-                float maxCostMultiObjective = 0f;
-
-                if (objectives.Count > 0)
+                for (int j = 0; j < currentCosts.Count; j++)
                 {
-                    maxCostElement = totalObjectiveCosts.Max();
-                    maxCostElementIndex = totalObjectiveCosts.IndexOf(maxCostElement);
-                    if (objectiveCosts[maxCostElementIndex].Count > 0)
+                    float elementCost = currentCosts[j].Sum();
+                    if (currentCosts[j].Count > 0 && (maxCostElementIndex < 0 || elementCost > maxCostElement))
                     {
-                        maxCostObjective = objectiveCosts[maxCostElementIndex].Max();
-                        maxCostObjectiveIndex = objectiveCosts[maxCostElementIndex].IndexOf(maxCostObjective);
+                        maxCostElementIndex = j;
+                        maxCostElement = elementCost;
                     }
                 }
 
-                if (multiElementObjectives.Count > 0)
+                int maxCostObjectiveIndex = -1;
+                float maxCostObjective = 0f;
+                if (maxCostElementIndex >= 0)
                 {
-                    maxCostMultiObjective = multiObjectiveCosts.Max();
-                    maxMultiObjectiveIndex = multiObjectiveCosts.IndexOf(maxCostMultiObjective);
-                }
-                
-                // Optimal solution found 
-                if (maxCostMultiObjective <= 0 && maxCostElement <= 0)
-                {
-                    bestLayout = currentLayout;
-                    break;
+                    maxCostObjective = currentCosts[maxCostElementIndex].Max();
+                    maxCostObjectiveIndex = currentCosts[maxCostElementIndex].IndexOf(maxCostObjective);
                 }
 
-                if (maxCostObjective > maxCostMultiObjective)
+                int maxMultiObjectiveIndex = -1;
+                float maxCostMultiObjective = 0f;
+                if (currentMultiCosts.Count > 0)
                 {
-                    Layout maxCostLayout = objectives[maxCostElementIndex][maxCostObjectiveIndex].OptimizationRule(currentLayout[maxCostElementIndex]);
-                    maxCostLayout.Position = ConstrainPosition(maxCostLayout.Position); // Constrain the position of the layout
-                    currentLayout[maxCostElementIndex] = maxCostLayout;
+                    maxCostMultiObjective = currentMultiCosts.Max();
+                    maxMultiObjectiveIndex = currentMultiCosts.IndexOf(maxCostMultiObjective);
+                }
+
+                // Optimal solution found
+                if (maxCostMultiObjective <= 0 && maxCostElement <= 0)
+                    break;
+
+                List<Layout> candidateLayout;
+                List<List<float>> candidateCosts;
+                if (maxCostObjectiveIndex >= 0 && (maxMultiObjectiveIndex < 0 || maxCostObjective > maxCostMultiObjective))
+                {
+                    // Only one element changes, so only its local costs are recomputed
+                    Layout maxCostLayout = objectives[maxCostElementIndex][maxCostObjectiveIndex]
+                        .OptimizationRule(currentLayout[maxCostElementIndex].Clone());
+                    maxCostLayout.Position = ConstrainPosition(maxCostLayout.Position);
+                    candidateLayout = new List<Layout>(currentLayout);
+                    candidateLayout[maxCostElementIndex] = maxCostLayout;
+                    candidateCosts = new List<List<float>>(currentCosts);
+                    candidateCosts[maxCostElementIndex] = ElementCosts(maxCostLayout, objectives[maxCostElementIndex]);
+                }
+                else if (maxMultiObjectiveIndex >= 0)
+                {
+                    candidateLayout = multiElementObjectives[maxMultiObjectiveIndex]
+                        .OptimizationRule(currentLayout.Select(item => item.Clone()).ToList());
+                    foreach (Layout layout in candidateLayout)
+                    {
+                        if (layout != null)
+                            layout.Position = ConstrainPosition(layout.Position);
+                    }
+                    candidateCosts = candidateLayout
+                        .Select((layout, j) => ElementCosts(layout, objectives[j])).ToList();
                 }
                 else
                 {
-                    currentLayout = multiElementObjectives[maxMultiObjectiveIndex].OptimizationRule(currentLayout);
-                    for (int j = 0; j < currentLayout.Count; j++)
-                    {
-                        if (currentLayout[j] != null)
-                        {
-                            currentLayout[j].Position = ConstrainPosition(currentLayout[j].Position); // Constrain the position of the layout
-                        }
-                    }
-                }
-                
-                objectiveCosts = new List<List<float>>();
-                totalObjectiveCosts = new List<float>();
-                multiObjectiveCosts = new List<float>();
-                for (int j = 0; j < currentLayout.Count; j++)
-                {
-                    List<float> costs = new List<float>();
-                    float totalCost = 0;
-                    for (int k = 0; k < objectives[j].Count; k++)
-                    {
-                        float objectiveCost = objectives[j][k].Weight * objectives[j][k].CostFunction(currentLayout[j]);
-                        totalCost += objectiveCost;
-                        costs.Add(objectiveCost);
-                    }
-                    objectiveCosts.Add(costs);
-                    totalObjectiveCosts.Add(totalCost);
-                }
-                
-                // Here is where we compute the multi-element objectives
-                for (int j = 0; j < multiElementObjectives.Count; j++)
-                {
-                    float objectiveCost = multiElementObjectives[j].Weight * multiElementObjectives[j].CostFunction(currentLayout.ToArray());
-                    multiObjectiveCosts.Add(objectiveCost);
-                }
-
-                // (objectiveCosts, multiObjectiveCosts) = Utils.ComputeCosts(currentLayout, objectives, multiElementObjectives);
-                
-                totalObjectiveCosts = objectiveCosts.Select(item => item.Sum()).ToList();
-                
-                float currentCost = totalObjectiveCosts.Sum() + multiObjectiveCosts.Sum();
-
-                // Early stopping 
-                if (currentCost <= earlyStopping)
-                {
-                    bestLayout = currentLayout;
                     break;
                 }
 
-                float delta = currentCost - cost;
+                List<float> candidateMultiCosts = MultiElementCosts(candidateLayout, multiElementObjectives);
+                float candidateCost = TotalCost(candidateCosts, candidateMultiCosts);
+
+                float delta = candidateCost - currentCost;
                 if (delta < 0 || Random.value < Mathf.Exp(-delta / temperature))
                 {
-                    bestLayout = currentLayout;
-                    cost = currentCost;
+                    currentLayout = candidateLayout;
+                    currentCosts = candidateCosts;
+                    currentMultiCosts = candidateMultiCosts;
+                    currentCost = candidateCost;
+
+                    if (currentCost < bestCost)
+                    {
+                        bestLayout = currentLayout;
+                        bestCost = currentCost;
+                    }
                 }
 
-                if (i % iterationsPerFrame == 0)
+                if (i % yieldInterval == 0)
                 {
                     await UniTask.Yield(PlayerLoopTiming.LastPostLateUpdate);
                 }
             }
             
             UIConfiguration best = new UIConfiguration(bestLayout.ToArray());
-            return (new OptimizationResponse(best, cost), null, null);
-            // return (new List<List<Layout>> { bestLayout }, cost);
+            return (new OptimizationResponse(best, bestCost), null, null);
         }
     }
 }
