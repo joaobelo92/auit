@@ -25,6 +25,14 @@ TagManager:
   - QDSUITextInputField
   - NotInteractableLeft
   - NotInteractableRight
+  - QDSUIBackplate
+  - Locomotion
+  - LocoButton
+  - LocoText
+  - PassThroughButton
+  - PassThrough
+  - QDSUILineDrawing
+  - QDSUIToggleThumbnail
   layers:
   - Default
   - TransparentFX
@@ -64,3 +72,4 @@ TagManager:
     locked: 0
   m_RenderingLayers:
   - Default
+  m_MigratedRenderPipelines: []
