@@ -78,9 +78,11 @@ namespace AUIT.AdaptationObjectives.Objectives
 
         public override Layout DirectRule(Layout optimizationTarget)
         {
-            optimizationTarget.CoordinateSystem = movementContextSource.GetValue() ? coordinateSystemWhileMoving : coordinateSystemWhileNotMoving;
+            // Return a copy so solvers can still compare against or revert to the input layout
+            Layout result = optimizationTarget.Clone();
+            result.CoordinateSystem = movementContextSource.GetValue() ? coordinateSystemWhileMoving : coordinateSystemWhileNotMoving;
 
-            return optimizationTarget;
+            return result;
         }
 
         public override float[] GetParameters()
