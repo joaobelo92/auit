@@ -134,7 +134,8 @@ namespace AUIT.AdaptationObjectives
             // Pick random position in optimal zone
             if (Random.value > 0.5f)
             {
-                Vector3 point = Quaternion.Euler(0, Random.Range(0, angleInterval), 0) * Vector3.forward * targetDistance;
+                // Float overload: sample both sides of the user, matching the symmetric angle cost
+                Vector3 point = Quaternion.Euler(0, Random.Range(-(float)angleInterval, angleInterval), 0) * Vector3.forward * targetDistance;
                 Transform userTransform = targetContextSource.GetValue();
                 Vector3 newPosition = userTransform.TransformPoint(new Vector3(point.x, Random.Range(yAxisOptimalOrigin - yAxisOptimalRange, yAxisOptimalOrigin + yAxisOptimalRange), point.z));
                 result.Position = newPosition;

@@ -7,10 +7,10 @@ namespace AUIT.AdaptationObjectives.Extras
         // Box-Muller transform
         public static float SampleNormalDistribution(float mean, float stdDev)
         {
-            Vector2 v = Random.insideUnitCircle;
-            float temp1 = -2.0f * Mathf.Log(Mathf.Abs(v.x));
-            float temp2 = 2.0f * Mathf.PI * Mathf.Abs(v.y);
-            float randStdNormal = Mathf.Sqrt(temp1) * Mathf.Sin(temp2);
+            // Box-Muller needs two independent uniform samples; u1 in (0, 1] keeps the log finite
+            float u1 = Mathf.Max(1e-7f, 1.0f - Random.value);
+            float u2 = Random.value;
+            float randStdNormal = Mathf.Sqrt(-2.0f * Mathf.Log(u1)) * Mathf.Sin(2.0f * Mathf.PI * u2);
             return mean + stdDev * randStdNormal;
         }
 
