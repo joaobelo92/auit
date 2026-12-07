@@ -15,19 +15,27 @@ namespace AUIT.PropertyTransitions
         private Vector3 _startPosition;
         private Vector3 _targetPosition;
     
-        private bool _adapting;
-    
+        private Coroutine _animation;
+
         public override void Adapt(Layout layout)
         {
-            if (_adapting) return;
-            // Operate in local space to support multiple coordinates systems
+            // Operate in local space to support multiple coordinates systems.
+            // Layout positions are in world space, also for parented objects in the World coordinate system.
             _startPosition = transform.localPosition;
-            _targetPosition = layout.CoordinateSystem != CoordinateSystem.World
+            _targetPosition = transform.parent
                 ? transform.parent.InverseTransformPoint(layout.Position)
                 : layout.Position;
 
-            _adapting = true;
-            StartCoroutine(AnimatePosition());
+            // A new layout retargets a running transition from the current position
+            if (_animation != null)
+                StopCoroutine(_animation);
+            _animation = StartCoroutine(AnimatePosition());
+        }
+
+        private void OnDisable()
+        {
+            // Unity stops coroutines of disabled objects
+            _animation = null;
         }
     
         private IEnumerator AnimatePosition()
@@ -47,7 +55,7 @@ namespace AUIT.PropertyTransitions
             }
 
             transform.localPosition = _targetPosition;
-            _adapting = false;
+            _animation = null;
 
         }
     
