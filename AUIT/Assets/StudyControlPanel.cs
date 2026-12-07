@@ -9,7 +9,9 @@ using Meta.XR.Movement.Retargeting;
 using Oculus.Interaction;
 using TMPro;
 using Unity.Collections;
+#if UNITY_EDITOR
 using UnityEditor;
+#endif
 using UnityEngine;
 using static Meta.XR.Movement.MSDKUtility;
 
@@ -855,6 +857,7 @@ public class StudyControlPanel : MonoBehaviour
     }
 }
 
+#if UNITY_EDITOR
 [CustomEditor(typeof(StudyControlPanel))]
 public class KeyPickerLogicEditor : Editor
 {
@@ -920,3 +923,4 @@ public class KeyPickerLogicEditor : Editor
         }
     }
 }
+#endif

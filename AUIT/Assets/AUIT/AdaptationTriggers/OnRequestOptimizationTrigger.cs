@@ -5,7 +5,9 @@ using AUIT.AdaptationObjectives.Definitions;
 using AUIT.Extras;
 using AUIT.Solvers;
 using Numpy;
+#if UNITY_EDITOR
 using UnityEditor;
+#endif
 using UnityEngine;
 
 namespace AUIT.AdaptationTriggers
@@ -76,6 +78,7 @@ namespace AUIT.AdaptationTriggers
     
     
     
+#if UNITY_EDITOR
     [CustomEditor(typeof(OnRequestOptimizationTrigger))]
     public class MyComponentEditor : Editor
     {
@@ -92,4 +95,5 @@ namespace AUIT.AdaptationTriggers
             }
         }
     }
+#endif
 }

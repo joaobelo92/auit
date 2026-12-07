@@ -3,7 +3,9 @@ using System.Collections;
 using System.Collections.Generic;
 using AUIT.AdaptationObjectives.Definitions;
 using AUIT.AdaptationObjectives.Extras;
+#if UNITY_EDITOR
 using UnityEditor;
+#endif
 using UnityEngine;
 using Random = UnityEngine.Random;
 
@@ -255,6 +257,7 @@ namespace AUIT.AdaptationObjectives.Objectives
         
     }
     
+#if UNITY_EDITOR
     [CustomEditor(typeof(FieldOfViewGridObjective))]
     public class FieldOfViewGridObjectiveEditor : Editor
     {
@@ -317,4 +320,5 @@ namespace AUIT.AdaptationObjectives.Objectives
         }
 
     }
+#endif
 }
