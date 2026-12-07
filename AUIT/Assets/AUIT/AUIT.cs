@@ -27,7 +27,6 @@ namespace AUIT
         private readonly List<AdaptationListener> _adaptationListeners = new();
 
         [SerializeField] private BackendSolver backendSolver;
-        private string _previousSolver;
 
         private IAsyncSolver _asyncSolver;
 
@@ -66,25 +65,26 @@ namespace AUIT
         
         #region MonoBehaviour Implementation
         
+        private IAsyncSolver CreateSelectedSolver()
+        {
+            if (backendSolver.backend == Backend.Python)
+                return new ParetoFrontierSolver();
+            // The inspector drawer falls back to the first entry for empty or unknown names
+            return backendSolver.solver == nameof(SolverUnity.ExhaustiveSearch)
+                ? new ExhaustiveSearchSolver()
+                : new SimulatedAnnealingSolver();
+        }
+
+        /// <summary>
+        /// Selects the solver instance used at runtime. The serialized <see cref="solverSettings"/> instance is kept
+        /// when it already matches the selected backend and solver, so inspector settings persist across reloads.
+        /// </summary>
         private void AssignSolver()
         {
-            Debug.Log($"Assigning solver: {backendSolver.backend}");
-
-            switch (backendSolver.backend)
-            {
-                case Backend.Unity:
-                    SolverUnity solver = (SolverUnity)Enum.Parse(typeof(SolverUnity), backendSolver.solver);
-                    if (solver == SolverUnity.SimulatedAnnealing)
-                        _asyncSolver = new SimulatedAnnealingSolver();
-                    if (solver == SolverUnity.ExhaustiveSearch)
-                        _asyncSolver = new ExhaustiveSearchSolver();
-                    break;
-                case Backend.Python:
-                    _asyncSolver = new ParetoFrontierSolver();
-                    break;
-            }
-            solverSettings = _asyncSolver;
-            _previousSolver = backendSolver.solver;
+            IAsyncSolver selected = CreateSelectedSolver();
+            if (solverSettings == null || solverSettings.GetType() != selected.GetType())
+                solverSettings = selected;
+            _asyncSolver = solverSettings;
         }
         
         private void InitializeSolver()
@@ -109,13 +109,14 @@ namespace AUIT
 
         private void OnValidate()
         {
-            if (_previousSolver != backendSolver.solver)
-                AssignSolver();
+            AssignSolver();
         }
 
         private void Awake()
         {
             Instance = this;
+            // OnValidate only runs in the editor, so player builds assign the solver here
+            AssignSolver();
         }
 
         private void Start()
@@ -147,7 +148,7 @@ namespace AUIT
 
         private void OnDestroy()
         {
-            _asyncSolver.Destroy();
+            _asyncSolver?.Destroy();
         }
 
 
