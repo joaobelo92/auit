@@ -45,6 +45,16 @@ namespace AUIT.Solvers
             this.interval = interval;
         }
         
+        private float[] AxisValues(Constraint constraint)
+        {
+            // Same samples as np.arange(minimum, maximum, interval): the maximum is excluded
+            int count = Mathf.Max(0, (int)Math.Ceiling((constraint.maximum - constraint.minimum) / (double)interval));
+            float[] values = new float[count];
+            for (int i = 0; i < count; i++)
+                values[i] = (float)(constraint.minimum + i * (double)interval);
+            return values;
+        }
+
         public override async UniTask<(OptimizationResponse, NDarray , NDarray)> OptimizeCoroutine(
             List<Layout> initialLayouts, 
             List<List<LocalObjective>> objectives,
@@ -53,71 +63,83 @@ namespace AUIT.Solvers
         {
             if (!gameObjectInterdependencies)
             {
-                Layout placeholderlayout = new Layout();
-            
-                NDarray x_range = np.arange(xConstraint.minimum, xConstraint.maximum, interval, dtype: np.float32);
-                NDarray y_range = np.arange(yConstraint.minimum, yConstraint.maximum, interval, dtype: np.float32);
-                NDarray z_range = np.arange(zConstraint.minimum, zConstraint.maximum, interval, dtype: np.float32);
-            
-                NDarray[] xyz = { x_range, y_range, z_range };
-                NDarray[] grid = np.meshgrid(xyz, indexing: "ij");
-                grid[0] = grid[0].ravel();
-                grid[1] = grid[1].ravel();
-                grid[2] = grid[2].ravel();
-            
+                if (xConstraint == null || yConstraint == null || zConstraint == null)
+                    throw new InvalidOperationException(
+                        "ExhaustiveSearchSolver needs exactly one constraint per spatial axis (X, Y, Z).");
+                if (interval <= 0)
+                    throw new InvalidOperationException("ExhaustiveSearchSolver.interval must be positive.");
+                if (saveCosts && objectives.Count != 1)
+                    throw new Exception("Can only save costs for single a single element at the moment");
 
-                NDarray points = np.vstack(grid).T;
-                NDarray costs = np.empty((points.len, initialLayouts.Count));
-                NDarray costsPerObjective = null;
+                float[] xs = AxisValues(xConstraint);
+                float[] ys = AxisValues(yConstraint);
+                float[] zs = AxisValues(zConstraint);
+                int nPoints = xs.Length * ys.Length * zs.Length;
+                int nElements = initialLayouts.Count;
 
-                if (saveCosts)
+                // Evaluate each element at each grid point with its own rotation, scale and coordinate system
+                Layout[] candidates = initialLayouts.Select(item => item.Clone()).ToArray();
+                Vector3[] bestPositions = initialLayouts.Select(item => item.Position).ToArray();
+                float[] bestCosts = Enumerable.Repeat(float.PositiveInfinity, nElements).ToArray();
+
+                int nSavedObjectives = saveCosts ? objectives[0].Count : 0;
+                float[] savedPoints = saveCosts ? new float[nPoints * 3] : null;
+                float[] savedCosts = saveCosts ? new float[nPoints * nSavedObjectives] : null;
+
+                // Grid order matches np.meshgrid(indexing: "ij").ravel(): x outermost, z innermost
+                int i = 0;
+                foreach (float x in xs)
+                foreach (float y in ys)
+                foreach (float z in zs)
                 {
-                    if (objectives.Count != 1)
-                        throw new Exception("Can only save costs for single a single element at the moment");
-                    costsPerObjective = np.empty((points.len, objectives.First().Count));
-                }
-            
-                // Search time grows exponentially for each additional layout :(
-                // For now, we do it the slow way - need to vectorize objective functions to improve efficiency
-                for (int i = 0; i < points.len; i++)
-                {
-                    // another potential bottleneck
-                    float[] currentPos = points[i].GetData<float>();
-                    placeholderlayout.Position = new Vector3(currentPos[0], currentPos[1], currentPos[2]);
-                    for (int j = 0; j < initialLayouts.Count; j++)
+                    Vector3 position = new Vector3(x, y, z);
+                    for (int j = 0; j < nElements; j++)
                     {
+                        candidates[j].Position = position;
                         float cost = 0;
                         for (int k = 0; k < objectives[j].Count; k++)
                         {
-                            float objectiveCost = objectives[j][k].CostFunction(placeholderlayout);
+                            float objectiveCost = objectives[j][k].CostFunction(candidates[j]);
                             if (saveCosts)
-                            {
-                                costsPerObjective[i][k] = np.array(objectiveCost);
-                            }
+                                savedCosts[i * nSavedObjectives + k] = objectiveCost;
                             cost += objectives[j][k].Weight * objectiveCost;
                         }
-                        costs[i][j] = np.array(cost);
+                        // Strict comparison keeps the first minimum, like np.argmin
+                        if (cost < bestCosts[j])
+                        {
+                            bestCosts[j] = cost;
+                            bestPositions[j] = position;
+                        }
                     }
-                    
-                    if (i % yieldRate == 0)
+
+                    if (saveCosts)
+                    {
+                        savedPoints[i * 3] = x;
+                        savedPoints[i * 3 + 1] = y;
+                        savedPoints[i * 3 + 2] = z;
+                    }
+
+                    if (i % Mathf.Max(1, yieldRate) == 0)
                     {
                         await UniTask.Yield();
                     }
+                    i++;
                 }
-
-                NDarray minCost = np.argmin(costs, axis: 0);
 
                 List<Layout> result = initialLayouts.Select(item => item.Clone()).ToList();
-                for (int i=0; i < initialLayouts.Count; i++)
+                for (int j = 0; j < nElements; j++)
                 {
-                    float[] bestPos = points[minCost[i]].GetData<float>();
-                    result[i].Position = new Vector3(bestPos[0], bestPos[1], bestPos[2]);
+                    result[j].Position = bestPositions[j];
                 }
 
-                
                 UIConfiguration configResult = new UIConfiguration(result.ToArray());
+                if (!saveCosts)
+                    return (new OptimizationResponse(configResult), null, null);
+
+                // Only convert to numpy arrays when the caller asks for the cost landscape
+                NDarray points = np.array(savedPoints).reshape(nPoints, 3);
+                NDarray costsPerObjective = np.array(savedCosts).reshape(nPoints, nSavedObjectives);
                 return (new OptimizationResponse(configResult), points, costsPerObjective);
-                
             }
             
             // TODO: Implement when we decide on how to handle global objectives
